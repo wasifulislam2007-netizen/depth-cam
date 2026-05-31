@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>DEPTH·CAM</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Cormorant+Garamond:wght@300;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #080808;
+    --surface: #111;
+    --border: #1e1e1e;
+    --text: #d8d0c0;
+    --muted: #555;
+    --accent: #c8a96e;
+    --red: #e05555;
+    --mono: 'Share Tech Mono', monospace;
+    --serif: 'Cormorant Garamond', serif;
+  }
+
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    height: 100%;
+    overflow-x: hidden;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+  }
+
+  /* Header */
+  #header {
+    width: 100%;
+    max-width: 860px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+  }
+  #header .logo-sub { font-size: 9px; letter-spacing: 5px; color: var(--muted); text-transform: uppercase; }
+  #header .logo-main { font-family: var(--serif); font-size: 22px; font-weight: 600; letter-spacing: 3px; color: #fff; }
+  #status-badge {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 10px; letter-spacing: 3px; color: var(--red);
+    opacity: 0; transition: opacity 0.3s;
+  }
+  #status-badge.visible { opacity: 1; }
+  .rec-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--red);
+    box-shadow: 0 0 8px var(--red);
+    animation: blink 1s infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  /* Viewfinder */
+  #viewfinder-wrap {
+    width: 100%;
+    max-width: 860px;
+    position: relative;
+    background: #000;
+    overflow: hidden;
+  }
+  #viewfinder-wrap::before,
+  #viewfinder-wrap::after {
+    content: '';
+    position: absolute;
+    left: 0; right: 0;
+    height: 0;
+    background: #000;
+    z-index: 10;
+    transition: height 0.4s ease;
+  }
+  #viewfinder-wrap::before { top: 0; }
+  #viewfinder-wrap::after { bottom: 0; }
+  #viewfinder-wrap.scope-239::before,
+  #viewfinder-wrap.scope-239::after { height: 5.5%; }
+  #viewfinder-wrap.scope-185::before,
+  #viewfinder-wrap.scope-185::after { height: 2.5%; }
+
+  #main-canvas {
+    width: 100%;
+    display: block;
+    touch-action: manipulation;
+  }
+  #blur-canvas { display: none; }
+  video { display: none; }
+
+  /* Overlay messages */
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 12px; z-index: 5;
+    pointer-events: none;
+  }
+  #overlay-title {
+    font-size: 10px; letter-spacing: 5px; color: var(--muted);
+    text-transform: uppercase;
+  }
+  #overlay-line {
+    width: 40px; height: 1px; background: var(--border);
+  }
+  #overlay-sub { font-size: 10px; color: #333; letter-spacing: 2px; }
+  #loading-bar-wrap {
+    width: 120px; height: 2px; background: #1a1a1a;
+    border-radius: 2px; overflow: hidden; display: none;
+  }
+  #loading-bar {
+    height: 100%; width: 35%;
+    background: var(--text); border-radius: 2px;
+    animation: slide 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes slide { from{transform:translateX(-100%)} to{transform:translateX(280%)} }
+
+  /* Corner marks */
+  .corner {
+    position: absolute; width: 18px; height: 18px;
+    z-index: 6; pointer-events: none;
+    opacity: 0.3;
+  }
+  .corner.tl { top:10px; left:10px; border-top:1px solid #fff; border-left:1px solid #fff; }
+  .corner.tr { top:10px; right:10px; border-top:1px solid #fff; border-right:1px solid #fff; }
+  .corner.bl { bottom:10px; left:10px; border-bottom:1px solid #fff; border-left:1px solid #fff; }
+  .corner.br { bottom:10px; right:10px; border-bottom:1px solid #fff; border-right:1px solid #fff; }
+
+  /* Face info strip */
+  #face-strip {
+    position: absolute; bottom: 14px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px; letter-spacing: 3px; color: rgba(255,255,255,0.35);
+    z-index: 7; pointer-events: none;
+    white-space: nowrap;
+    display: none;
+  }
+
+  /* Controls */
+  #controls {
+    width: 100%;
+    max-width: 860px;
+    padding: 12px 18px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .btn {
+    background: var(--surface);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 10px;
+    letter-spacing: 2px;
+    font-family: var(--mono);
+    font-weight: 700;
+    text-transform: uppercase;
+    transition: all 0.15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn.primary { background: var(--text); color: #0a0a0a; border-color: var(--text); }
+  .btn.danger { border-color: #2a1a1a; color: #884444; }
+  .btn.active { background: #1a1500; color: var(--accent); border-color: #3a3000; }
+
+  select.cam-select {
+    background: var(--surface); color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 7px 10px; border-radius: 3px;
+    font-size: 10px; letter-spacing: 1px;
+    font-family: var(--mono);
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Settings panel */
+  #settings {
+    width: 100%; max-width: 860px;
+    padding: 16px 18px;
+    background: #0c0c0c;
+    border-bottom: 1px solid var(--border);
+    display: none;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  #settings.open { display: flex; }
+
+  .setting-group { display: flex; flex-direction: column; gap: 8px; min-width: 160px; }
+  .setting-label { font-size: 9px; letter-spacing: 3px; color: var(--muted); text-transform: uppercase; }
+
+  input[type=range] {
+    width: 100%; accent-color: var(--text);
+    background: transparent;
+  }
+  .range-row { display: flex; align-items: center; gap: 8px; }
+  .range-val { font-size: 11px; color: #777; min-width: 32px; }
+
+  .ratio-btns { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
+  .ratio-btn {
+    font-size: 9px; letter-spacing: 1px;
+    padding: 5px 8px; border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--surface); color: var(--muted);
+    cursor: pointer; font-family: var(--mono);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ratio-btn.sel { background: #1e1e1e; color: var(--text); border-color: #444; }
+
+  .toggle-row {
+    display: flex; align-items: center; gap: 10px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .toggle-track {
+    width: 34px; height: 18px; border-radius: 9px;
+    background: #1a1a1a; border: 1px solid #2a2a2a;
+    position: relative; transition: all 0.2s; flex-shrink: 0;
+  }
+  .toggle-track.on { background: #2a2a1a; border-color: #555; }
+  .toggle-thumb {
+    position: absolute; top: 3px; left: 3px;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #444; transition: all 0.2s;
+  }
+  .toggle-track.on .toggle-thumb { left: 19px; background: var(--text); }
+  .toggle-label { font-size: 9px; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; }
+
+  /* Footer info */
+  #footer-info {
+    padding: 12px 18px;
+    font-size: 9px; color: #2a2a2a;
+    letter-spacing: 2px; line-height: 2;
+    max-width: 860px; width: 100%;
+  }
+
+  /* Manual mode tap hint */
+  #tap-hint {
+    position: absolute; top: 14px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px; letter-spacing: 3px;
+    color: rgba(200,169,110,0.5);
+    z-index: 7; pointer-events: none;
+    display: none;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="header">
+  <div>
+    <div class="logo-sub">Cinematic</div>
+    <div class="logo-main">DEPTH·CAM</div>
+  </div>
+  <div id="status-badge">
+    <div class="rec-dot"></div>
+    <span>REC</span>
+  </div>
+</div>
+
+<!-- Viewfinder -->
+<div id="viewfinder-wrap" class="scope-239">
+  <video id="video" playsinline muted></video>
+  <canvas id="blur-canvas"></canvas>
+  <canvas id="main-canvas"></canvas>
+
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+
+  <div id="tap-hint">TAP FACE TO FOCUS</div>
+  <div id="face-strip">● 0 FACES DETECTED</div>
+
+  <div id="overlay">
+    <div id="overlay-title">Viewfinder Offline</div>
+    <div id="overlay-line"></div>
+    <div id="overlay-sub">Press START</div>
+    <div id="loading-bar-wrap"><div id="loading-bar"></div></div>
+  </div>
+</div>
+
+<!-- Controls -->
+<div id="controls">
+  <button class="btn primary" id="btn-start">▶ START</button>
+  <button class="btn danger" id="btn-stop" style="display:none">■ STOP</button>
+  <button class="btn" id="btn-capture" style="display:none">⬇ CAPTURE</button>
+  <button class="btn" id="btn-manual" style="display:none">⟳ AUTO FOCUS</button>
+  <button class="btn" id="btn-settings" style="display:none">⚙ SETTINGS</button>
+  <select class="cam-select" id="cam-select" style="display:none"></select>
+</div>
+
+<!-- Settings -->
+<div id="settings">
+  <div class="setting-group">
+    <div class="setting-label">Background Blur</div>
+    <div class="range-row">
+      <input type="range" id="blur-range" min="4" max="36" value="20">
+      <span class="range-val" id="blur-val">20px</span>
+    </div>
+  </div>
+  <div class="setting-group">
+    <div class="setting-label">Aspect Ratio</div>
+    <div class="ratio-btns">
+      <div class="ratio-btn sel" data-ratio="2.39">2.39:1</div>
+      <div class="ratio-btn" data-ratio="1.85">1.85:1</div>
+      <div class="ratio-btn" data-ratio="1.78">16:9</div>
+    </div>
+  </div>
+  <div class="setting-group">
+    <div class="setting-label">Effects</div>
+    <div class="toggle-row" id="toggle-vignette">
+      <div class="toggle-track on"><div class="toggle-thumb"></div></div>
+      <div class="toggle-label">Vignette</div>
+    </div>
+    <div class="toggle-row" id="toggle-grain">
+      <div class="toggle-track on"><div class="toggle-thumb"></div></div>
+      <div class="toggle-label">Film Grain</div>
+    </div>
+    <div class="toggle-row" id="toggle-grade">
+      <div class="toggle-track on"><div class="toggle-thumb"></div></div>
+      <div class="toggle-label">Color Grade</div>
+    </div>
+  </div>
+</div>
+
+<div id="footer-info">
+  Galaxy A56 optimized · MediaPipe face detection · Tap face in manual mode to shift focus
+</div>
+
+<script type="module">
+// ── State ──────────────────────────────────────────────────────────────────
+const state = {
+  running: false,
+  manualMode: false,
+  blur: 20,
+  vignette: true,
+  grain: true,
+  grade: true,
+  ratio: 2.39,
+  faces: [],
+  activeFace: null,
+  transition: null,
+  cameras: [],
+  selectedCam: null,
+  detector: null,
+  lastDetect: 0,
+  animFrame: null,
+  stream: null,
+};
+
+// ── Elements ───────────────────────────────────────────────────────────────
+const video      = document.getElementById('video');
+const mainCanvas = document.getElementById('main-canvas');
+const blurCanvas = document.getElementById('blur-canvas');
+const ctx        = mainCanvas.getContext('2d');
+const blurCtx    = blurCanvas.getContext('2d');
+
+const overlay       = document.getElementById('overlay');
+const overlayTitle  = document.getElementById('overlay-title');
+const overlaySub    = document.getElementById('overlay-sub');
+const loadingBar    = document.getElementById('loading-bar-wrap');
+const statusBadge   = document.getElementById('status-badge');
+const faceStrip     = document.getElementById('face-strip');
+const tapHint       = document.getElementById('tap-hint');
+const vfWrap        = document.getElementById('viewfinder-wrap');
+
+const btnStart    = document.getElementById('btn-start');
+const btnStop     = document.getElementById('btn-stop');
+const btnCapture  = document.getElementById('btn-capture');
+const btnManual   = document.getElementById('btn-manual');
+const btnSettings = document.getElementById('btn-settings');
+const camSelect   = document.getElementById('cam-select');
+const settingsEl  = document.getElementById('settings');
+const blurRange   = document.getElementById('blur-range');
+const blurVal     = document.getElementById('blur-val');
+
+// ── Camera list ────────────────────────────────────────────────────────────
+async function loadCameras() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    state.cameras = devices.filter(d => d.kind === 'videoinput');
+    camSelect.innerHTML = '';
+    state.cameras.forEach((c, i) => {
+      const opt = document.createElement('option');
+      opt.value = c.deviceId;
+      opt.textContent = c.label || `Camera ${i+1}`;
+      camSelect.appendChild(opt);
+    });
+    if (state.cameras.length > 1) camSelect.style.display = '';
+    state.selectedCam = state.cameras[0]?.deviceId || null;
+  } catch(e) {}
+}
+loadCameras();
+
+// ── Load MediaPipe ─────────────────────────────────────────────────────────
+async function loadDetector() {
+  try {
+    const { FaceDetector, FilesetResolver } = await import(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm'
+    );
+    const fs = await FilesetResolver.forVisionTasks(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+    );
+    state.detector = await FaceDetector.createFromOptions(fs, {
+      baseOptions: {
+        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite',
+        delegate: 'GPU',
+      },
+      runningMode: 'VIDEO',
+      minDetectionConfidence: 0.45,
+    });
+    return true;
+  } catch(e) {
+    console.error('MediaPipe load error:', e);
+    return false;
+  }
+}
+
+// ── Start / Stop ───────────────────────────────────────────────────────────
+async function startCamera() {
+  setOverlay('INITIALIZING', 'Loading model…', true);
+  btnStart.style.display = 'none';
+
+  try {
+    if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+
+    const camId = camSelect.value || state.selectedCam;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        deviceId: camId ? { exact: camId } : undefined,
+        width:  { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
+      audio: false,
+    });
+    state.stream = stream;
+    video.srcObject = stream;
+    await video.play();
+
+    const ok = await loadDetector();
+    if (!ok) throw new Error('Face detection failed to load');
+
+    state.running = true;
+    hideOverlay();
+    statusBadge.classList.add('visible');
+    btnStop.style.display = '';
+    btnCapture.style.display = '';
+    btnManual.style.display = '';
+    btnSettings.style.display = '';
+    faceStrip.style.display = '';
+    startRenderLoop();
+  } catch(e) {
+    setOverlay('ERROR', e.message || 'Camera denied', false);
+    btnStart.style.display = '';
+  }
+}
+
+function stopCamera() {
+  state.running = false;
+  if (state.animFrame) cancelAnimationFrame(state.animFrame);
+  if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+  state.faces = []; state.activeFace = null; state.transition = null;
+  statusBadge.classList.remove('visible');
+  btnStop.style.display = 'none';
+  btnCapture.style.display = 'none';
+  btnManual.style.display = 'none';
+  btnSettings.style.display = 'none';
+  faceStrip.style.display = 'none';
+  tapHint.style.display = 'none';
+  settingsEl.classList.remove('open');
+  btnStart.style.display = '';
+  setOverlay('Viewfinder Offline', 'Press START', false);
+  ctx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
+}
+
+// ── Render loop ────────────────────────────────────────────────────────────
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function startRenderLoop() {
+  let lastTs = 0;
+  function render(ts) {
+    if (!state.running) return;
+    state.animFrame = requestAnimationFrame(render);
+    if (video.readyState < 2) return;
+
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+
+    // Crop to ratio
+    let dw = vw, dh = vw / state.ratio;
+    if (dh > vh) { dh = vh; dw = vh * state.ratio; }
+    const ox = (vw - dw) / 2, oy = (vh - dh) / 2;
+
+    mainCanvas.width  = dw; mainCanvas.height = dh;
+    blurCanvas.width  = dw; blurCanvas.height = dh;
+
+    // ── Face detection (every 120ms) ──
+    if (state.detector && ts - state.lastDetect > 120) {
+      state.lastDetect = ts;
+      try {
+        const res = state.detector.detectForVideo(video, ts);
+        state.faces = (res.detections || []).map(d => ({
+          x: d.boundingBox.originX - ox,
+          y: d.boundingBox.originY - oy,
+          w: d.boundingBox.width,
+          h: d.boundingBox.height,
+          score: d.categories[0]?.score || 0,
+        })).filter(f => f.x + f.w > 0 && f.y + f.h > 0 && f.x < dw && f.y < dh);
+
+        faceStrip.textContent = `● ${state.faces.length} FACE${state.faces.length !== 1 ? 'S' : ''} DETECTED`;
+
+        if (!state.manualMode && state.faces.length > 0) {
+          // Auto: biggest face
+          let best = 0;
+          state.faces.forEach((f, i) => {
+            if (f.w * f.h > state.faces[best].w * state.faces[best].h) best = i;
+          });
+          if (state.activeFace !== best) {
+            state.activeFace = best;
+            state.transition = null;
+          }
+        } else if (state.faces.length === 0) {
+          state.activeFace = null;
+        }
+      } catch(_) {}
+    }
+
+    // ── Draw blurred BG ──
+    blurCtx.filter = `blur(${state.blur}px) brightness(0.65) saturate(0.8)`;
+    blurCtx.drawImage(video, ox, oy, dw, dh, 0, 0, dw, dh);
+    blurCtx.filter = 'none';
+    ctx.drawImage(blurCanvas, 0, 0);
+
+    // ── Sharp focused region ──
+    const fi = state.activeFace;
+    if (fi !== null && state.faces[fi]) {
+      const f = state.faces[fi];
+      const pad = Math.max(f.w, f.h) * 0.6;
+      let tx = Math.max(0, f.x - pad);
+      let ty = Math.max(0, f.y - pad * 1.3);
+      let tw = Math.min(dw - tx, f.w + pad * 2);
+      let th = Math.min(dh - ty, f.h + pad * 2.6);
+
+      // Smooth transition
+      if (!state.transition) state.transition = { x: tx, y: ty, w: tw, h: th };
+      const t = state.transition;
+      t.x = lerp(t.x, tx, 0.09);
+      t.y = lerp(t.y, ty, 0.09);
+      t.w = lerp(t.w, tw, 0.09);
+      t.h = lerp(t.h, th, 0.09);
+
+      const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+      const rx = t.w / 2, ry = t.h / 2;
+
+      // Offscreen sharp frame w/ color grade
+      const off = new OffscreenCanvas(dw, dh);
+      const offCtx = off.getContext('2d');
+      if (state.grade) {
+        // Warm cinematic grade
+        offCtx.filter = 'contrast(1.1) saturate(1.2) brightness(1.06) sepia(0.08)';
+      }
+      offCtx.drawImage(video, ox, oy, dw, dh, 0, 0, dw, dh);
+      offCtx.filter = 'none';
+
+      // Radial feather mask: punch hole in blur layer to reveal sharp
+      const grd = ctx.createRadialGradient(cx, cy, Math.min(rx,ry)*0.3, cx, cy, Math.max(rx,ry)*0.85);
+      grd.addColorStop(0,   'rgba(0,0,0,1)');
+      grd.addColorStop(0.6, 'rgba(0,0,0,0.95)');
+      grd.addColorStop(1,   'rgba(0,0,0,0)');
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, dw, dh);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.drawImage(off, 0, 0);
+      ctx.restore();
+
+      // ── Focus bracket ──
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 7]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx * 0.38, ry * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Corner brackets
+      const bx1 = t.x + t.w * 0.22, by1 = t.y + t.h * 0.15;
+      const bx2 = t.x + t.w * 0.78, by2 = t.y + t.h * 0.15;
+      const bx3 = t.x + t.w * 0.22, by3 = t.y + t.h * 0.85;
+      const bx4 = t.x + t.w * 0.78, by4 = t.y + t.h * 0.85;
+      const bs = 10;
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.2;
+      [[bx1,by1,1],[bx2,by2,2],[bx3,by3,3],[bx4,by4,4]].forEach(([x,y,q]) => {
+        ctx.beginPath();
+        if(q===1){ ctx.moveTo(x+bs,y); ctx.lineTo(x,y); ctx.lineTo(x,y+bs); }
+        if(q===2){ ctx.moveTo(x-bs,y); ctx.lineTo(x,y); ctx.lineTo(x,y+bs); }
+        if(q===3){ ctx.moveTo(x+bs,y); ctx.lineTo(x,y); ctx.lineTo(x,y-bs); }
+        if(q===4){ ctx.moveTo(x-bs,y); ctx.lineTo(x,y); ctx.lineTo(x,y-bs); }
+        ctx.stroke();
+      });
+      ctx.restore();
+
+      // Face number dots (manual mode, multi-face)
+      if (state.manualMode && state.faces.length > 1) {
+        state.faces.forEach((ff, i) => {
+          const fcx = ff.x + ff.w / 2;
+          const fcy = ff.y + ff.h * 0.1;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(fcx, fcy, 14, 0, Math.PI*2);
+          ctx.fillStyle = i === fi ? 'rgba(200,169,110,0.9)' : 'rgba(255,255,255,0.35)';
+          ctx.fill();
+          ctx.fillStyle = i === fi ? '#0a0a0a' : '#fff';
+          ctx.font = `bold 11px 'Share Tech Mono', monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(i+1, fcx, fcy);
+          ctx.restore();
+        });
+      }
+    } else {
+      state.transition = null;
+    }
+
+    // ── Vignette ──
+    if (state.vignette) {
+      const vg = ctx.createRadialGradient(dw/2, dh/2, dh*0.25, dw/2, dh/2, dw*0.75);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, 'rgba(0,0,0,0.6)');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, dw, dh);
+    }
+
+    // ── Film grain ──
+    if (state.grain) {
+      const id = ctx.getImageData(0, 0, dw, dh);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const n = (Math.random() - 0.5) * 20;
+        d[i]   = Math.min(255, Math.max(0, d[i]   + n));
+        d[i+1] = Math.min(255, Math.max(0, d[i+1] + n));
+        d[i+2] = Math.min(255, Math.max(0, d[i+2] + n));
+      }
+      ctx.putImageData(id, 0, 0);
+    }
+  }
+  state.animFrame = requestAnimationFrame(render);
+}
+
+// ── Canvas tap (manual focus) ──────────────────────────────────────────────
+mainCanvas.addEventListener('click', e => {
+  if (!state.manualMode || !state.faces.length) return;
+  const rect = mainCanvas.getBoundingClientRect();
+  const sx = mainCanvas.width  / rect.width;
+  const sy = mainCanvas.height / rect.height;
+  const mx = (e.clientX - rect.left) * sx;
+  const my = (e.clientY - rect.top)  * sy;
+
+  for (let i = 0; i < state.faces.length; i++) {
+    const f = state.faces[i];
+    const pad = Math.max(f.w, f.h) * 0.6;
+    if (mx >= f.x - pad && mx <= f.x + f.w + pad &&
+        my >= f.y - pad && my <= f.y + f.h + pad) {
+      state.activeFace = i;
+      state.transition = null;
+      break;
+    }
+  }
+});
+
+// Touch support for mobile
+mainCanvas.addEventListener('touchend', e => {
+  if (!state.manualMode || !state.faces.length) return;
+  e.preventDefault();
+  const touch = e.changedTouches[0];
+  const rect  = mainCanvas.getBoundingClientRect();
+  const sx = mainCanvas.width  / rect.width;
+  const sy = mainCanvas.height / rect.height;
+  const mx = (touch.clientX - rect.left) * sx;
+  const my = (touch.clientY - rect.top)  * sy;
+
+  for (let i = 0; i < state.faces.length; i++) {
+    const f = state.faces[i];
+    const pad = Math.max(f.w, f.h) * 0.6;
+    if (mx >= f.x - pad && mx <= f.x + f.w + pad &&
+        my >= f.y - pad && my <= f.y + f.h + pad) {
+      state.activeFace = i;
+      state.transition = null;
+      break;
+    }
+  }
+}, { passive: false });
+
+// ── Button handlers ────────────────────────────────────────────────────────
+btnStart.addEventListener('click', startCamera);
+btnStop.addEventListener('click', stopCamera);
+
+btnCapture.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = `depth_cam_${Date.now()}.png`;
+  link.href = mainCanvas.toDataURL('image/png');
+  link.click();
+});
+
+btnManual.addEventListener('click', () => {
+  state.manualMode = !state.manualMode;
+  btnManual.textContent = state.manualMode ? '✦ MANUAL FOCUS' : '⟳ AUTO FOCUS';
+  btnManual.classList.toggle('active', state.manualMode);
+  tapHint.style.display = state.manualMode && state.faces.length > 1 ? '' : 'none';
+  if (!state.manualMode) {
+    state.transition = null;
+  }
+});
+
+btnSettings.addEventListener('click', () => {
+  settingsEl.classList.toggle('open');
+});
+
+camSelect.addEventListener('change', () => {
+  state.selectedCam = camSelect.value;
+  if (state.running) { stopCamera(); setTimeout(startCamera, 300); }
+});
+
+// ── Settings ───────────────────────────────────────────────────────────────
+blurRange.addEventListener('input', () => {
+  state.blur = Number(blurRange.value);
+  blurVal.textContent = state.blur + 'px';
+});
+
+document.querySelectorAll('.ratio-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.ratio-btn').forEach(b => b.classList.remove('sel'));
+    btn.classList.add('sel');
+    state.ratio = parseFloat(btn.dataset.ratio);
+    vfWrap.className = state.ratio === 2.39 ? 'scope-239' : state.ratio === 1.85 ? 'scope-185' : '';
+    state.transition = null;
+  });
+});
+
+function setupToggle(id, key) {
+  const el = document.getElementById(id);
+  const track = el.querySelector('.toggle-track');
+  el.addEventListener('click', () => {
+    state[key] = !state[key];
+    track.classList.toggle('on', state[key]);
+  });
+}
+setupToggle('toggle-vignette', 'vignette');
+setupToggle('toggle-grain',    'grain');
+setupToggle('toggle-grade',    'grade');
+
+// ── Overlay helpers ────────────────────────────────────────────────────────
+function setOverlay(title, sub, loading) {
+  overlay.style.display = 'flex';
+  overlayTitle.textContent = title;
+  overlaySub.textContent   = sub;
+  loadingBar.style.display = loading ? '' : 'none';
+}
+function hideOverlay() {
+  overlay.style.display = 'none';
+}
+</script>
+</body>
+</html>
+
